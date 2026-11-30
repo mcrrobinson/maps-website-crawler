@@ -128,8 +128,8 @@ def _metric(items: dict, key: str):
 
 
 def parse_lighthouse_result(payload: dict) -> dict:
-    """Extracts scores, core metrics, and a full-page screenshot from a raw
-    PSI `runPagespeed` response."""
+    """Extracts scores, core metrics, and a screenshot from a raw PSI
+    `runPagespeed` response."""
     lr = payload.get("lighthouseResult") or {}
     categories = lr.get("categories") or {}
     audits = lr.get("audits") or {}
@@ -137,8 +137,13 @@ def parse_lighthouse_result(payload: dict) -> dict:
     metrics_items = ((audits.get("metrics") or {}).get("details") or {}).get("items") or [{}]
     metrics = metrics_items[0] if metrics_items else {}
 
-    full_page_shot = (lr.get("fullPageScreenshot") or {}).get("screenshot") or {}
-    data_uri = full_page_shot.get("data") or (
+    # Prefer the full-page composite (the entire scrollable page, stitched
+    # top to bottom) over the "final screenshot" audit — a ~124x248px
+    # thumbnail meant for Lighthouse's own report, too low-res for close
+    # inspection. The full-page shot can be a very tall/narrow image for
+    # long pages; that's handled by how it's framed for the vision model
+    # downstream (see screening_client.py), not by cropping it here.
+    data_uri = ((lr.get("fullPageScreenshot") or {}).get("screenshot") or {}).get("data") or (
         (audits.get("final-screenshot") or {}).get("details") or {}
     ).get("data")
 

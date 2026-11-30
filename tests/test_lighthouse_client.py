@@ -51,7 +51,7 @@ def test_other_403s_are_not_transient():
     assert _is_transient(403, "API key not valid") is False
 
 
-def _payload_with_screenshot(mime="image/jpeg"):
+def _payload_with_screenshot(mime="image/webp"):
     return {
         "lighthouseResult": {
             "finalUrl": "https://example.com/",
@@ -98,7 +98,7 @@ def test_parse_prefers_full_page_screenshot_and_extracts_scores():
     assert parsed["seo_score"] == 75
     assert parsed["largest_contentful_paint_ms"] == 2400.0
     assert parsed["cumulative_layout_shift"] == 0.01
-    assert parsed["screenshot_mime"] == "image/jpeg"
+    assert parsed["screenshot_mime"] == "image/webp"
     assert parsed["screenshot_base64"] == "ZZZZ"  # fullPageScreenshot, not final-screenshot
 
 

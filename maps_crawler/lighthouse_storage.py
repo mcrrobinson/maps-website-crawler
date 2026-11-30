@@ -22,17 +22,32 @@ CREATE TABLE IF NOT EXISTS lighthouse_audits (
     time_to_interactive_ms REAL,
     screenshot_path TEXT,
     error TEXT,
+    needs_review INTEGER,
+    review_reason TEXT,
+    screening_error TEXT,
+    screened_at TEXT,
     audited_at TEXT DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (website, strategy)
 );
 """
+
+# Columns added after the initial release. Applied via ALTER TABLE for
+# existing databases created before this column existed; harmless (and
+# skipped) on a fresh database where SCHEMA above already defines them.
+_MIGRATION_COLUMNS = [
+    ("needs_review", "INTEGER"),
+    ("review_reason", "TEXT"),
+    ("screening_error", "TEXT"),
+    ("screened_at", "TEXT"),
+]
 
 COLUMNS = [
     "website", "strategy", "final_url", "performance_score", "accessibility_score",
     "best_practices_score", "seo_score", "first_contentful_paint_ms",
     "largest_contentful_paint_ms", "speed_index_ms", "total_blocking_time_ms",
     "cumulative_layout_shift", "time_to_interactive_ms", "screenshot_path",
-    "error", "audited_at",
+    "error", "needs_review", "review_reason", "screening_error", "screened_at",
+    "audited_at",
 ]
 
 
@@ -40,7 +55,15 @@ class LighthouseStorage:
     def __init__(self, db_path: str):
         self.conn = sqlite3.connect(db_path)
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self):
+        for name, coltype in _MIGRATION_COLUMNS:
+            try:
+                self.conn.execute(f"ALTER TABLE lighthouse_audits ADD COLUMN {name} {coltype}")
+            except sqlite3.OperationalError:
+                pass  # column already exists
 
     def has_audit(self, website: str, strategy: str) -> bool:
         """True if a *successful* audit is already on file (failed audits
@@ -102,6 +125,45 @@ class LighthouseStorage:
         if errors_only:
             query += " WHERE error IS NOT NULL"
         return self.conn.execute(query).fetchone()[0]
+
+    def rows_needing_screening(self, force: bool = False) -> list[dict]:
+        """Rows with a saved screenshot that haven't been screened yet (or
+        errored last time — those get retried automatically)."""
+        query = "SELECT website, strategy, screenshot_path FROM lighthouse_audits WHERE screenshot_path IS NOT NULL"
+        if not force:
+            query += " AND needs_review IS NULL"
+        cur = self.conn.execute(query)
+        return [
+            {"website": row[0], "strategy": row[1], "screenshot_path": row[2]}
+            for row in cur.fetchall()
+        ]
+
+    def update_review(
+        self,
+        website: str,
+        strategy: str,
+        needs_review: Optional[bool],
+        reason: Optional[str],
+        error: Optional[str],
+    ):
+        self.conn.execute(
+            """UPDATE lighthouse_audits
+               SET needs_review = ?, review_reason = ?, screening_error = ?, screened_at = CURRENT_TIMESTAMP
+               WHERE website = ? AND strategy = ?""",
+            (None if needs_review is None else int(needs_review), reason, error, website, strategy),
+        )
+
+    def count_screened(self, errors_only: bool = False) -> int:
+        query = "SELECT COUNT(*) FROM lighthouse_audits WHERE screened_at IS NOT NULL"
+        if errors_only:
+            query += " AND screening_error IS NOT NULL"
+        return self.conn.execute(query).fetchone()[0]
+
+    def websites_needing_review(self) -> list[str]:
+        cur = self.conn.execute(
+            "SELECT DISTINCT website FROM lighthouse_audits WHERE needs_review = 1 ORDER BY website"
+        )
+        return [row[0] for row in cur.fetchall()]
 
     def export_csv(self, path: str):
         query = f"SELECT {', '.join(COLUMNS)} FROM lighthouse_audits ORDER BY website, strategy"
